@@ -31,15 +31,23 @@ else
     LIBS    := $(shell $(PKG_CONF) --libs libcurl)
 endif
 
-.PHONY: all clean install
+.PHONY: all clean install test
 
 all: $(TARGET)
 
 $(TARGET): $(SRC)
 	$(CC) $(CFLAGS) $(CURL_CFLAGS) $(LDFLAGS) $(SRC) -o $(TARGET) $(LIBS)
 
+TEST_BIN    := tests/runtime_dir
+
+$(TEST_BIN): tests/runtime_dir.c $(SRC)
+	$(CC) $(CFLAGS) $(CURL_CFLAGS) $< -o $@ $(LIBS)
+
+test: $(TEST_BIN)
+	./$(TEST_BIN)
+
 clean:
-	rm -f $(TARGET)
+	rm -f $(TARGET) $(TEST_BIN)
 
 install: $(TARGET)
 	install -m 755 $(TARGET) /usr/local/bin/$(TARGET)
