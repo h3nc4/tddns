@@ -25,12 +25,12 @@ jobs:
       security-events: write
 
     steps:
-      - name: Run actions/checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Update repositories
         run: apt-get update
       - name: Install dependencies
-        run: apt-get install --no-install-recommends -y gcc libc6-dev libcurl4-openssl-dev make pkg-config
+        run: apt-get install --no-install-recommends -y ca-certificates gcc git libc6-dev libcurl4-openssl-dev make pkg-config
+      - name: Run actions/checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run github/codeql-action/init
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:

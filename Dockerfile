@@ -56,6 +56,9 @@ RUN mkdir -p /rootfs/etc/ssl/certs /rootfs/var/run && \
 # Runtime stage
 FROM scratch AS final
 ARG RUNTIME_GID_UID
+ARG VERSION
+ARG COMMIT_SHA
+ARG BUILD_DATE
 
 COPY --from=builder /rootfs/ /
 
