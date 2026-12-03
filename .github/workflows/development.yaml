@@ -26,6 +26,8 @@ jobs:
         run: apt-get install --no-install-recommends -y gcc libc6-dev libcurl4-openssl-dev make pkg-config
       - name: Build binary
         run: make tddns
+      - name: Run tests
+        run: make test
 
   build-container:
     name: Build Runtime Container

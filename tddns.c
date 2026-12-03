@@ -21,6 +21,7 @@
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -72,9 +73,11 @@ typedef enum
   REC_BOTH = (REC_A | REC_AAAA)
 } RecordType;
 
-/* Runtime path buffers */
-static char g_pid_file[MAX_PATH_LEN];
-static char g_state_file[MAX_PATH_LEN];
+/* Runtime directory, opened once so later files cannot be redirected */
+static int g_runtime_fd = -1;
+static const char *const PID_FILE = "ddns.pid";
+static const char *const STATE_FILE = "ddns.state";
+static const char *const STATE_TMP_FILE = "ddns.state.tmp";
 
 /* APIs */
 static const char *const API_CF_BASE = "https://api.cloudflare.com/client/v4";
@@ -152,8 +155,10 @@ static int abort_on_signal (void *clientp, curl_off_t dltotal,
 static void log_msg (LogLevel level, const char *fmt, ...);
 static void sleep_interruptible (int seconds);
 NODISCARD static bool write_pid_file (void);
-NODISCARD static FILE *fopen_tddns (const char *path, const char *mode);
-static void setup_runtime_paths (void);
+NODISCARD static FILE *fopen_runtime (const char *name, const char *mode);
+NODISCARD static int open_private_dir (const char *path);
+NODISCARD static int open_runtime_dir (const char *xdg_runtime_dir);
+static void setup_runtime_dir (void);
 
 /* State Persistence */
 static void load_state_ips (CloudflareState *state);
@@ -291,19 +296,22 @@ sleep_interruptible (int seconds)
 }
 
 NODISCARD static FILE *
-fopen_tddns (const char *path, const char *mode)
+fopen_runtime (const char *name, const char *mode)
 {
-  if (strcmp (mode, "w") != 0)
+  if (g_runtime_fd == -1)
     {
-      return fopen (path, mode);
+      errno = ENOENT;
+      return NULL;
     }
-  int fd = open (path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
-                 S_IRUSR | S_IWUSR);
+  bool writing = (strcmp (mode, "w") == 0);
+  int flags = writing ? (O_WRONLY | O_CREAT | O_TRUNC) : O_RDONLY;
+  int fd = openat (g_runtime_fd, name, flags | O_NOFOLLOW | O_CLOEXEC,
+                   S_IRUSR | S_IWUSR);
   if (fd == -1)
     {
       return NULL;
     }
-  FILE *f = fdopen (fd, "w");
+  FILE *f = fdopen (fd, writing ? "w" : "r");
   if (!f)
     {
       close (fd);
@@ -311,31 +319,73 @@ fopen_tddns (const char *path, const char *mode)
   return f;
 }
 
-static void
-setup_runtime_paths (void)
+NODISCARD static int
+open_private_dir (const char *path)
 {
-  uid_t uid = getuid ();
-  const char *runtime_dir = "/var/run";
+  int fd = open (path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd == -1)
+    {
+      return -1;
+    }
+  struct stat st;
+  if (fstat (fd, &st) != 0 || st.st_uid != getuid ()
+      || (st.st_mode & (S_IRWXG | S_IRWXO)) != 0)
+    {
+      close (fd);
+      errno = EPERM;
+      return -1;
+    }
+  return fd;
+}
 
-  /* Check if running in Docker container */
+NODISCARD static int
+open_runtime_dir (const char *xdg_runtime_dir)
+{
+  if (xdg_runtime_dir)
+    {
+      int fd = open_private_dir (xdg_runtime_dir);
+      if (fd != -1)
+        {
+          return fd;
+        }
+      log_msg (LOG_WARN,
+               "XDG_RUNTIME_DIR is not a private directory, ignoring it.");
+    }
+
+  char fallback[MAX_PATH_LEN];
+  snprintf (fallback, sizeof (fallback), "/tmp/tddns-%" PRIuMAX,
+            (uintmax_t)getuid ());
+  if (mkdir (fallback, S_IRWXU) != 0 && errno != EEXIST)
+    {
+      return -1;
+    }
+  return open_private_dir (fallback);
+}
+
+static void
+setup_runtime_dir (void)
+{
   bool in_docker = (access ("/.dockerenv", F_OK) == 0);
 
-  if (!in_docker && uid != 0)
+  if (in_docker || getuid () == 0)
     {
-      runtime_dir = getenv ("XDG_RUNTIME_DIR");
-      if (runtime_dir == NULL)
-        {
-          runtime_dir = "/tmp";
-        }
+      g_runtime_fd = open ("/var/run", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     }
-  snprintf (g_pid_file, sizeof (g_pid_file), "%s/ddns.pid", runtime_dir);
-  snprintf (g_state_file, sizeof (g_state_file), "%s/ddns.state", runtime_dir);
+  else
+    {
+      g_runtime_fd = open_runtime_dir (getenv ("XDG_RUNTIME_DIR"));
+    }
+  if (g_runtime_fd == -1)
+    {
+      log_msg (LOG_WARN, "No usable runtime directory, so no PID or state "
+                         "file will be kept.");
+    }
 }
 
 NODISCARD static bool
 write_pid_file (void)
 {
-  FILE *f = fopen_tddns (g_pid_file, "w");
+  FILE *f = fopen_runtime (PID_FILE, "w");
   if (!f)
     {
       return false;
@@ -350,7 +400,7 @@ write_pid_file (void)
 static void
 load_state_ips (CloudflareState *state)
 {
-  FILE *f = fopen (g_state_file, "r");
+  FILE *f = fopen_runtime (STATE_FILE, "r");
   if (!f)
     {
       return;
@@ -392,10 +442,7 @@ load_state_ips (CloudflareState *state)
 NODISCARD static bool
 save_state_ips (const CloudflareState *state)
 {
-  char tmp_path[MAX_PATH_LEN + 8];
-  snprintf (tmp_path, sizeof (tmp_path), "%s.tmp", g_state_file);
-
-  FILE *f = fopen_tddns (tmp_path, "w");
+  FILE *f = fopen_runtime (STATE_TMP_FILE, "w");
   if (!f)
     {
       return false;
@@ -409,7 +456,7 @@ save_state_ips (const CloudflareState *state)
               < 0)
             {
               fclose (f);
-              unlink (tmp_path);
+              unlinkat (g_runtime_fd, STATE_TMP_FILE, 0);
               return false;
             }
         }
@@ -419,7 +466,7 @@ save_state_ips (const CloudflareState *state)
   if (fflush (f) != 0)
     {
       fclose (f);
-      unlink (tmp_path);
+      unlinkat (g_runtime_fd, STATE_TMP_FILE, 0);
       return false;
     }
   int fd = fileno (f);
@@ -431,9 +478,10 @@ save_state_ips (const CloudflareState *state)
   fclose (f);
 
   /* Atomic swap */
-  if (rename (tmp_path, g_state_file) != 0)
+  if (renameat (g_runtime_fd, STATE_TMP_FILE, g_runtime_fd, STATE_FILE)
+      != 0)
     {
-      unlink (tmp_path);
+      unlinkat (g_runtime_fd, STATE_TMP_FILE, 0);
       return false;
     }
   log_msg (LOG_INFO, "State saved successfully.");
@@ -915,7 +963,7 @@ main (void)
       return EXIT_FAILURE;
     }
 
-  setup_runtime_paths ();
+  setup_runtime_dir ();
 
   struct sigaction sa = { 0 };
   sa.sa_handler = handle_signal;
@@ -985,7 +1033,11 @@ main (void)
     }
 
   log_msg (LOG_INFO, "Shutting down...");
-  unlink (g_pid_file);
+  if (g_runtime_fd != -1)
+    {
+      unlinkat (g_runtime_fd, PID_FILE, 0);
+      close (g_runtime_fd);
+    }
   curl_global_cleanup ();
   return EXIT_SUCCESS;
 }
