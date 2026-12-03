@@ -35,10 +35,13 @@ jobs:
     steps:
       - name: Run actions/checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
       - name: Prepare metadata
         id: meta
         run: |
           image="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          echo "VERSION=$(git describe --tags --always)" >>"$GITHUB_OUTPUT"
           tags="${image}:latest"
           {
             echo "PUSH=${{ github.ref == 'refs/heads/main' }}"
@@ -67,6 +70,6 @@ jobs:
           load: true
           tags: ${{ steps.meta.outputs.TAGS }}
           build-args: |
-            VERSION=${{ github.sha }}
+            VERSION=${{ steps.meta.outputs.VERSION }}
             COMMIT_SHA=${{ github.sha }}
             BUILD_DATE=${{ steps.build_date.outputs.date }}
