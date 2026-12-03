@@ -53,7 +53,7 @@ export RECORD_TYPE="BOTH"
 ./tddns
 ```
 
-`tddns` writes `ddns.pid` and `ddns.state` into a runtime directory it picks for itself. Inside a container, or as root, that is `/var/run`. Run by an ordinary user on a host, it uses `XDG_RUNTIME_DIR` and falls back to `/tmp`, so no path needs preparing by hand.
+`tddns` writes `ddns.pid` and `ddns.state` into a runtime directory it picks for itself. Inside a container, or as root, that is `/var/run`. Run by an ordinary user on a host, it uses `XDG_RUNTIME_DIR` when that directory belongs to the user and is closed to everyone else, and otherwise creates its own private `/tmp/tddns-<uid>`, so no path needs preparing by hand.
 
 ## How it works
 
