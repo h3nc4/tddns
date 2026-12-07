@@ -16,7 +16,7 @@ jobs:
     name: Build Development Binary
     runs-on: ubuntu-latest
     container:
-      image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+      image: docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
     steps:
       - name: Run actions/checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -42,7 +42,7 @@ jobs:
         run: |
           image="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           echo "VERSION=$(git describe --tags --always)" >>"$GITHUB_OUTPUT"
-          tags="${image}:latest"
+          tags="docker.io/${image}:latest"
           {
             echo "PUSH=${{ github.ref == 'refs/heads/main' }}"
             echo "IMAGE=${image}"

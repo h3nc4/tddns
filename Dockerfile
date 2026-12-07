@@ -20,7 +20,7 @@ ARG RUNTIME_GID_UID=65534:65534
 
 ########################################
 # Build stage
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS builder
+FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS builder
 ARG RUNTIME_GID_UID
 
 # Install build dependencies
