@@ -14,7 +14,7 @@ docker run -d \
   -e CF_TOKEN="your_token_here" \
   -e DOMAIN="sub.example.com" \
   -e RECORD_TYPE="BOTH" \
-  h3nc4/tddns
+  docker.io/h3nc4/tddns
 ```
 
 `CF_TOKEN` and `DOMAIN` are both required and neither has a default. `CF_TOKEN` is the one that needs creating, and [Cloudflare token](#cloudflare-token) covers the permissions to give it. [Environment variables](#environment-variables) covers the rest.
